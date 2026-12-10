@@ -1,4 +1,5 @@
 import os
+import platform
 import shutil
 import tarfile
 import tempfile
@@ -9,6 +10,7 @@ from typing import Dict
 from .base_service import BaseService
 from .config_schema import ConfigurationManager, ProfileData, UnsupportedConfigurationVersion
 from .constants import (
+    ARCHIVE_AARCH64_FILENAME,
     ARCHIVE_FILENAME,
     BIN_DIR,
     CLI_FILENAME,
@@ -26,6 +28,25 @@ from .constants import (
 from .runtime_service import RuntimeService
 from .steam_service import SteamService
 from .types import InstallationCheckResponse, InstallationResponse, UninstallationResponse
+
+ELF_MACHINE_AARCH64 = 183
+
+
+def is_aarch64_elf(path) -> bool:
+    try:
+        with open(path, "rb") as elf:
+            header = elf.read(20)
+    except OSError:
+        return False
+    return (
+        len(header) == 20
+        and header[:4] == b"\x7fELF"
+        and int.from_bytes(header[18:20], "little") == ELF_MACHINE_AARCH64
+    )
+
+
+def host_is_aarch64() -> bool:
+    return platform.machine().lower() in ("aarch64", "arm64")
 
 
 class InstallationService(BaseService):
@@ -45,15 +66,21 @@ class InstallationService(BaseService):
         self.cli_file = self.local_bin_dir / CLI_FILENAME
         self.legacy_lib_file = self.local_lib_dir / LEGACY_LIB_FILENAME
         self.legacy_json_file = self.local_share_dir / LEGACY_JSON_FILENAME
+        self.is_aarch64 = host_is_aarch64()
 
     def install(self) -> InstallationResponse:
         try:
-            archive_path = Path(__file__).parent.parent.parent / BIN_DIR / ARCHIVE_FILENAME
+            archive_name = ARCHIVE_AARCH64_FILENAME if self.is_aarch64 else ARCHIVE_FILENAME
+            archive_path = Path(__file__).parent.parent.parent / BIN_DIR / archive_name
             if not archive_path.exists():
-                raise FileNotFoundError(f"{ARCHIVE_FILENAME} not found at {archive_path}")
+                raise FileNotFoundError(f"{archive_name} not found at {archive_path}")
             self._ensure_directories()
             profile_data = self._prepare_config()
             self._remove_legacy_layer_files()
+            if self.is_aarch64:
+                # An x86 archive installed here earlier leaves layers the loader cannot use.
+                for path in (self.lib_x86_file, self.json_x86_file):
+                    self._remove_if_exists(path)
             self._install_archive(archive_path)
             content = ConfigurationManager.generate_toml_content_multi_profile(profile_data)
             self.runtime_service.validate_config_content(content)
@@ -64,13 +91,11 @@ class InstallationService(BaseService):
             return self._error_response(InstallationResponse, str(error))
 
     def _payload_destinations(self) -> Dict[str, tuple[Path, int]]:
-        return {
+        destinations = {
             f"bin/{CLI_FILENAME}": (self.cli_file, 0o755),
             f"bin/{UI_FILENAME}": (self.local_bin_dir / UI_FILENAME, 0o755),
             f"lib/{LIB_FILENAME}": (self.lib_file, 0o644),
-            f"lib/{LIB_X86_FILENAME}": (self.lib_x86_file, 0o644),
             f"share/vulkan/implicit_layer.d/{JSON_FILENAME}": (self.json_file, 0o644),
-            f"share/vulkan/implicit_layer.d/{JSON_X86_FILENAME}": (self.json_x86_file, 0o644),
             f"share/applications/{UI_DESKTOP_FILENAME}": (
                 self.user_home / LOCAL_SHARE / "applications" / UI_DESKTOP_FILENAME,
                 0o644,
@@ -80,6 +105,13 @@ class InstallationService(BaseService):
                 0o644,
             ),
         }
+        if not self.is_aarch64:
+            destinations[f"lib/{LIB_X86_FILENAME}"] = (self.lib_x86_file, 0o644)
+            destinations[f"share/vulkan/implicit_layer.d/{JSON_X86_FILENAME}"] = (
+                self.json_x86_file,
+                0o644,
+            )
+        return destinations
 
     def _install_archive(self, archive_path: Path) -> None:
         destinations = self._payload_destinations()
@@ -211,17 +243,13 @@ class InstallationService(BaseService):
 
     def check_installation(self) -> InstallationCheckResponse:
         try:
-            installed = all(
-                path.is_file()
-                for path in (
-                    self.cli_file,
-                    self.lib_file,
-                    self.lib_x86_file,
-                    self.json_file,
-                    self.json_x86_file,
-                    self.config_file_path,
-                )
-            )
+            required = [self.cli_file, self.lib_file, self.json_file, self.config_file_path]
+            if not self.is_aarch64:
+                required += [self.lib_x86_file, self.json_x86_file]
+            installed = all(path.is_file() for path in required)
+            if self.is_aarch64 and not is_aarch64_elf(self.lib_file):
+                # An x86 install on an ARM host needs replacing.
+                installed = False
             if installed:
                 self._repair_dll_path()
             lossless_scaling = self.runtime_service.check_lossless_scaling()

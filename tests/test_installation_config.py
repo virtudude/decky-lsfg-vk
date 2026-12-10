@@ -1,9 +1,11 @@
+import io
 import sys
+import tarfile
 import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 
 sys.modules.setdefault(
@@ -13,7 +15,15 @@ sys.modules.setdefault(
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py_modules"))
 
 from lsfg_vk.config_schema import ConfigurationManager, UnsupportedConfigurationVersion
-from lsfg_vk.installation import InstallationService
+from lsfg_vk.installation import InstallationService, host_is_aarch64
+
+
+def elf_header(machine):
+    return b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little")
+
+
+AARCH64_ELF = elf_header(183)
+X86_64_ELF = elf_header(62)
 
 
 class InstallationConfigTests(unittest.TestCase):
@@ -39,6 +49,7 @@ class InstallationConfigTests(unittest.TestCase):
         self.service.lib_x86_file = self.service.local_lib_dir / "liblsfg-vk-layer.x86.so"
         self.service.json_file = self.service.local_share_dir / "VkLayer_LSFGVK_frame_generation.json"
         self.service.json_x86_file = self.service.local_share_dir / "VkLayer_LSFGVK_frame_generation.x86.json"
+        self.service.is_aarch64 = False
 
     def tearDown(self):
         self.tempdir.cleanup()
@@ -65,6 +76,62 @@ class InstallationConfigTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             if not path.exists():
                 path.write_text("installed", encoding="utf-8")
+
+    def _write_archive(self, include_x86, layer=X86_64_ELF):
+        names = [
+            "bin/lsfg-vk-cli",
+            "bin/lsfg-vk-ui",
+            "lib/liblsfg-vk-layer.so",
+            "share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json",
+            "share/applications/gay.pancake.lsfg-vk-ui.desktop",
+            "share/icons/hicolor/256x256/apps/gay.pancake.lsfg-vk-ui.png",
+        ]
+        if include_x86:
+            names += [
+                "lib/liblsfg-vk-layer.x86.so",
+                "share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.x86.json",
+            ]
+        archive_path = Path(self.tempdir.name) / "lsfg-vk.tar.xz"
+        with tarfile.open(archive_path, "w:xz") as archive:
+            for name in names:
+                data = layer if name == "lib/liblsfg-vk-layer.so" else name.encode()
+                info = tarfile.TarInfo(f"./{name}")
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+        return archive_path
+
+    def test_aarch64_archive_installs_without_32_bit_layer(self):
+        self.service.is_aarch64 = True
+        self.service._install_archive(self._write_archive(include_x86=False, layer=AARCH64_ELF))
+        self._write_config()
+        self.service.runtime_service.check_lossless_scaling.return_value = {
+            "installed": False,
+            "status": "",
+        }
+
+        self.assertTrue(self.service.lib_file.is_file())
+        self.assertFalse(self.service.lib_x86_file.exists())
+        self.assertTrue(self.service.check_installation()["installed"])
+
+    def test_x86_layer_on_aarch64_host_is_not_installed(self):
+        self.service._install_archive(self._write_archive(include_x86=True))
+        self._write_config()
+        self.service.is_aarch64 = True
+        self.service.runtime_service.check_lossless_scaling.return_value = {
+            "installed": False,
+            "status": "",
+        }
+
+        self.assertFalse(self.service.check_installation()["installed"])
+
+    def test_host_architecture_follows_python_machine(self):
+        for machine, expected in (("aarch64", True), ("arm64", True), ("x86_64", False)):
+            with patch("lsfg_vk.installation.platform.machine", return_value=machine):
+                self.assertEqual(host_is_aarch64(), expected, machine)
+
+    def test_x86_archive_still_requires_32_bit_layer(self):
+        with self.assertRaises(OSError):
+            self.service._install_archive(self._write_archive(include_x86=False))
 
     def test_installation_removes_v1_profiles_instead_of_migrating_them(self):
         self.service.config_dir.mkdir(parents=True)
