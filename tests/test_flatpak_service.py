@@ -126,6 +126,8 @@ class FlatpakServiceTests(unittest.TestCase):
         if args[0] == "list":
             branches = self.user_branches if "--user" in args else self.system_branches
             return self._result("".join(self._extension_line(branch) for branch in sorted(branches)))
+        if args[0] == "remote-add":
+            return self._result()
         if args[0] == "install":
             self.user_branches.add(self.runtime_ref.rsplit("/", 1)[-1])
             return self._result()
@@ -194,6 +196,21 @@ class FlatpakServiceTests(unittest.TestCase):
         state = json.loads(self.service.ownership_path.read_text(encoding="utf-8"))
         self.assertEqual(state["plugin_owned_branches"], ["24.08"])
         self.assertEqual(state["prepared_apps"]["com.example.Game"], {})
+
+    def test_adds_the_flathub_user_remote_before_installing(self):
+        self.service.install_extension("24.08")
+
+        commands = [call.args[0] for call in self.service._run_flatpak_command.call_args_list]
+        remote_add = [
+            "remote-add",
+            "--user",
+            "--if-not-exists",
+            "flathub",
+            "https://dl.flathub.org/repo/flathub.flatpakrepo",
+        ]
+        self.assertIn(remote_add, commands)
+        install = next(command for command in commands if command[0] == "install")
+        self.assertLess(commands.index(remote_add), commands.index(install))
 
     def test_prepare_is_idempotent(self):
         first = self.service.prepare_app("com.example.Game")

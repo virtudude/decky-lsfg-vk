@@ -21,6 +21,7 @@ def flatpak_arch() -> str:
 class FlatpakService(BaseService):
     EXTENSION_ID = "org.freedesktop.Platform.VulkanLayer.lsfgvk"
     FLATHUB_REMOTE = "flathub"
+    FLATHUB_REPO_URL = "https://dl.flathub.org/repo/flathub.flatpakrepo"
     SUPPORTED_RUNTIMES = ("24.08", "25.08")
     DERIVED_RUNTIME_IDS = {"org.gnome.Platform", "org.kde.Platform"}
     RUNTIME_METADATA_SECTION = "Extension org.freedesktop.Platform.GL"
@@ -370,6 +371,19 @@ class FlatpakService(BaseService):
                     )
                     if result.returncode != 0:
                         raise OSError(result.stderr.strip() or "Could not replace the existing Flatpak extension")
+                result = self._run_flatpak_command(
+                    [
+                        "remote-add",
+                        "--user",
+                        "--if-not-exists",
+                        self.FLATHUB_REMOTE,
+                        self.FLATHUB_REPO_URL,
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                if result.returncode != 0:
+                    raise OSError(result.stderr.strip() or "Could not add the Flathub remote")
                 result = self._run_flatpak_command(
                     [
                         "install",
