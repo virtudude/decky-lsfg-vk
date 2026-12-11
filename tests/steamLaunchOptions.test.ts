@@ -8,6 +8,7 @@ import {
   installWrapperIntegration,
   installWrapperLaunchOption,
   isLegacyWrapperToken,
+  isWrapperIntegrationInstalled,
   normalizeLaunchOptions,
   readSteamLaunchOptions,
   removeWrapperIntegration,
@@ -210,6 +211,34 @@ test("launch option write failure rolls back the original value", async () => {
     await assert.rejects(installWrapperIntegration(42, false, wrapper), /simulated launch option failure/);
     assert.equal(appOptions, "FOO=bar %command%");
     assert.deepEqual(writes, [`FOO=bar ${wrapper} %command%`, "FOO=bar %command%"]);
+  } finally {
+    if (previousWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = previousWindow;
+    if (previousSteamClient === undefined) delete (globalThis as Record<string, unknown>).SteamClient;
+    else (globalThis as Record<string, unknown>).SteamClient = previousSteamClient;
+  }
+});
+
+test("leaves launch options managed by a game launcher alone", async () => {
+  const previousWindow = (globalThis as Record<string, unknown>).window;
+  const previousSteamClient = (globalThis as Record<string, unknown>).SteamClient;
+  const writes: string[] = [];
+  (globalThis as Record<string, unknown>).window = { setTimeout, clearTimeout };
+  (globalThis as Record<string, unknown>).SteamClient = {
+    Apps: {
+      RegisterForAppDetails(_appId: number, callback: (details: SteamAppDetails) => void) {
+        callback({ strLaunchOptions: "DXVK_HDR=1 %command%" });
+        return { unregister() {} };
+      },
+      SetAppLaunchOptions(_appId: number, options: string) { writes.push(options); },
+    },
+  };
+  try {
+    const result = await installWrapperIntegration(42, false, wrapper, false, true);
+    assert.equal(result.changed, false);
+    assert.deepEqual(writes, []);
+    assert.equal(isWrapperIntegrationInstalled(result.snapshot, false, wrapper, true), true);
+    assert.equal(isWrapperIntegrationInstalled(result.snapshot, false, wrapper, false), false);
   } finally {
     if (previousWindow === undefined) delete (globalThis as Record<string, unknown>).window;
     else (globalThis as Record<string, unknown>).window = previousWindow;

@@ -43,6 +43,7 @@ export interface WorkaroundSnapshot {
   wrapperOwned: boolean;
   integrationInstalled: boolean;
   commandTokenAdded: boolean;
+  launchOptionsManaged: boolean;
 }
 
 interface PerAppWorkarounds {
@@ -64,13 +65,15 @@ function makeSnapshot(
 ): WorkaroundSnapshot {
   if (!result.state) throw new Error("Workaround state is not initialized for this profile");
   const wrapperPath = result.wrapper_path || getDefaultWrapperPath();
+  const launchOptionsManaged = result.launch_options_managed === true;
   return {
     steam,
     state: result.state,
     wrapperPath,
     wrapperOwned: result.wrapper_owned === true,
-    integrationInstalled: isWrapperIntegrationInstalled(steam, nonSteam, wrapperPath),
+    integrationInstalled: isWrapperIntegrationInstalled(steam, nonSteam, wrapperPath, launchOptionsManaged),
     commandTokenAdded: result.command_token_added === true,
+    launchOptionsManaged,
   };
 }
 
@@ -78,10 +81,11 @@ async function adoptWorkaroundState(
   appId: string,
   nonSteam: boolean,
   wrapperPath: string,
+  launchOptionsManaged: boolean,
 ): Promise<WorkaroundSnapshot> {
   let integration: Awaited<ReturnType<typeof installWrapperIntegration>> | null = null;
   try {
-    integration = await installWrapperIntegration(Number(appId), nonSteam, wrapperPath, false);
+    integration = await installWrapperIntegration(Number(appId), nonSteam, wrapperPath, false, launchOptionsManaged);
     const finalized = await setWorkaroundState(
       appId,
       DEFAULT_WORKAROUND_STATE,
@@ -130,6 +134,7 @@ export function usePerAppWorkarounds(appId: string, nonSteam: boolean): PerAppWo
         appId,
         nonSteam,
         result.wrapper_path || getDefaultWrapperPath(),
+        result.launch_options_managed === true,
       );
     }
     return makeSnapshot(steam, result, nonSteam);
@@ -168,7 +173,7 @@ export function usePerAppWorkarounds(appId: string, nonSteam: boolean): PerAppWo
           setSnapshot((current) => current ? {
             ...current,
             steam,
-            integrationInstalled: isWrapperIntegrationInstalled(steam, nonSteam, current.wrapperPath),
+            integrationInstalled: isWrapperIntegrationInstalled(steam, nonSteam, current.wrapperPath, current.launchOptionsManaged),
           } : current);
         },
         (subscriptionError) => {

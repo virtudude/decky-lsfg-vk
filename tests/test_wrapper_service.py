@@ -173,6 +173,7 @@ class WrapperServiceTests(unittest.TestCase):
         self.service.set("123", self._state(), non_steam=True)
         self.assertTrue(self.service.get("123")["non_steam"])
         self.assertEqual(self.service.list_apps()["apps"][0]["non_steam"], True)
+        self.assertIn("launch_options_managed", self.service.list_apps())
         response = self.service.purge()
         self.assertTrue(response["success"])
         self.assertEqual(response["removed_files"], [str(self.service.wrapper_path), str(self.service.sidecar_path)])

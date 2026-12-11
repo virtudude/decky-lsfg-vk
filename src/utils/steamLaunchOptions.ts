@@ -278,8 +278,9 @@ export function isWrapperIntegrationInstalled(
   steam: SteamLaunchOptionsSnapshot,
   _nonSteam: boolean,
   wrapperPath = DEFAULT_WRAPPER_PATH,
+  launchOptionsManaged = false,
 ): boolean {
-  return hasWrapperLaunchIntegration(steam.options, wrapperPath);
+  return launchOptionsManaged || hasWrapperLaunchIntegration(steam.options, wrapperPath);
 }
 
 const queues = new Map<string, Promise<unknown>>();
@@ -363,9 +364,11 @@ export function installWrapperIntegration(
   nonSteam: boolean,
   wrapperPath: string,
   commandTokenAdded = false,
+  launchOptionsManaged = false,
 ): Promise<WrapperIntegrationResult> {
   return queued(appId, nonSteam, async () => {
     const current = await readSteamLaunchOptions(appId, nonSteam);
+    if (launchOptionsManaged) return { snapshot: current, commandTokenAdded, changed: false };
     const cleaned = cleanupPluginAssignments(cleanupLegacyLaunchOptions(current.options));
     const alreadyInstalled = hasWrapperLaunchIntegration(current.options, wrapperPath);
     const rewrite = installLaunchOption(cleaned, wrapperPath);
