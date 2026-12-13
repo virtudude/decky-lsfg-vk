@@ -55,7 +55,7 @@ jobs:
           curl -fsSL https://github.com/SteamDeckHomebrew/cli/releases/download/0.0.8/decky-linux-x86_64 -o "$RUNNER_TEMP/decky"
           echo "6777e356508c1ce887f8e61b0fa4954bb48b32e6d97341eef68ea4e0d6ead9a0  $RUNNER_TEMP/decky" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/decky"
-          "$RUNNER_TEMP/decky" plugin build . --build-as-root --output-path "$RUNNER_TEMP/out"
+          "$RUNNER_TEMP/decky" plugin build . --output-path "$RUNNER_TEMP/out"
           mv "$RUNNER_TEMP/out/Decky LSFG-VK.zip" Decky.LSFG-VK.zip
       - name: Verify plugin files and bundled Vulkan layers
         run: |
