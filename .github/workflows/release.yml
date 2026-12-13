@@ -1,0 +1,103 @@
+name: Release Decky LSFG-VK
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'New release tag (e.g. v0.14.4). Leave blank to build and test only.'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate release tag
+        id: release
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          version=$(jq -er .version package.json)
+          if [[ -n "$TAG" ]]; then
+            if [[ "$TAG" != "v$version" ]]; then
+              echo "::error::Expected v$version to match package.json"
+              exit 1
+            fi
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              existing=$(git ls-remote --tags origin "refs/tags/$TAG")
+              if [[ -n "$existing" ]]; then
+                echo "::error::Tag $TAG already exists. Rerun the original workflow to retry."
+                exit 1
+              fi
+            fi
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Run frontend and backend tests
+        run: npm test
+      - name: Build and package with Decky CLI
+        run: |
+          curl -fsSL https://github.com/SteamDeckHomebrew/cli/releases/download/0.0.8/decky-linux-x86_64 -o "$RUNNER_TEMP/decky"
+          echo "6777e356508c1ce887f8e61b0fa4954bb48b32e6d97341eef68ea4e0d6ead9a0  $RUNNER_TEMP/decky" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/decky"
+          "$RUNNER_TEMP/decky" plugin build . --build-as-root --output-path "$RUNNER_TEMP/out"
+          mv "$RUNNER_TEMP/out/Decky LSFG-VK.zip" Decky.LSFG-VK.zip
+      - name: Verify plugin files and bundled Vulkan layers
+        run: |
+          set -o pipefail
+          unzip -tq Decky.LSFG-VK.zip
+          unzip -q Decky.LSFG-VK.zip -d "$RUNNER_TEMP/check"
+          root="$RUNNER_TEMP/check/Decky LSFG-VK"
+          cmp plugin.json "$root/plugin.json"
+          cmp package.json "$root/package.json"
+          test -s "$root/dist/index.js"
+          test -s "$root/main.py"
+          jq -r '.remote_binary[] | "\(.sha256hash)  \(.name)"' package.json |
+            (cd "$root/bin" && sha256sum -c -)
+          sha256sum Decky.LSFG-VK.zip >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: decky-lsfg-vk
+          path: Decky.LSFG-VK.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: needs.build.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: decky-lsfg-vk
+      - name: Publish plugin release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          cat > notes.md <<EOF
+          Based on [upstream $TAG](https://github.com/xXJSONDeruloXx/decky-lsfg-vk/releases/tag/$TAG).
+
+          - Restores ARM64 support.
+          - Adds the Flathub user remote before installing the Flatpak extension.
+          - Supports game launchers that manage the LSFG wrapper automatically.
+          EOF
+          gh release create "$TAG" Decky.LSFG-VK.zip \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TAG" --notes-file notes.md
