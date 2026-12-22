@@ -85,7 +85,7 @@ class InstallationService(BaseService):
             content = ConfigurationManager.generate_toml_content_multi_profile(profile_data)
             self.runtime_service.validate_config_content(content)
             self._write_file(self.config_file_path, content, 0o644)
-            return self._success_response(InstallationResponse, "lsfg-vk 2.0.0 installed successfully")
+            return self._success_response(InstallationResponse, "lsfg-vk 2.1.0 installed successfully")
         except Exception as error:
             self.log.error(f"Error installing lsfg-vk: {error}")
             return self._error_response(InstallationResponse, str(error))
